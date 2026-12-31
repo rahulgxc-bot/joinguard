@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>JoinGuard: check a CSV merge before you trust the total</title>
+<meta name="description" content="Put in two CSV files and see how a VLOOKUP-style merge would change your rows and your total. Runs offline in one HTML file.">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#16333a;font:16px/1.5 system-ui}main{max-width:960px;padding:20px;margin:auto}header,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{padding-bottom:16px;border-bottom:1px solid #cedbd8}strong{font-size:21px;letter-spacing:-.7px}small,p{color:#526b70}small{font-size:13px}h1{letter-spacing:-1.4px;font-size:clamp(28px,5vw,40px);margin:24px 0 0;line-height:1.15}p{margin:8px 0 18px;font-size:15px}h2{font-size:18px;margin:0}section,article{background:white;border:1px solid #d8e3df;border-radius:16px;padding:20px;min-width:0;margin:14px 0}.pair,.stats{display:grid;grid-template-columns:1fr 1fr;gap:14px}.stats{grid-template-columns:repeat(4,1fr);background:#103e42;color:white;padding:20px;border-radius:13px;margin:16px 0;font-size:14px}.stats b{display:block;font-size:24px;overflow-wrap:anywhere;color:#99f1cf}button,select,input{font:inherit;border:1px solid #b7cac7;border-radius:9px;padding:10px;background:white;color:inherit;max-width:100%;min-height:44px}button{cursor:pointer;font-weight:600;font-size:15px}button:hover{border-color:#007a68}button.primary{background:#007363;color:white;border:none;padding-inline:24px}select,input{width:100%;margin-top:4px}input{border-style:dashed;font-size:14px}label{display:block;font-size:14px;font-weight:600;margin-top:14px}.tag{background:#ddf5eb;color:#006e59;padding:4px 9px;border-radius:7px;margin-right:8px}#msg:not(:empty){background:#ffeed9;color:#843b00;padding:12px;border-radius:9px;overflow-wrap:anywhere}#list{max-height:370px;overflow:auto}table{border-collapse:collapse;width:100%;text-align:left;font-size:14px}td,th{padding:9px;border-bottom:1px solid #dde6e3}td:first-child{white-space:pre-wrap;overflow-wrap:anywhere;min-width:85px;font-family:monospace}th{position:sticky;top:0;background:#edf5f3}footer{margin:22px 0}svg{vertical-align:middle;margin-right:8px}#note{overflow-wrap:anywhere}
+@media(max-width:620px){main{padding:14px}.pair{display:block}.stats{grid-template-columns:1fr 1fr;padding:14px}.stats b{font-size:21px}article,section{padding:14px}td,th{padding:6px;font-size:13px}select{font-size:16px}}
+#trim{width:19px;min-height:19px;vertical-align:middle;accent-color:#007363}#warn:not(:empty){white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#fff2cf;color:#64430a;border-radius:9px}small{overflow-wrap:anywhere}</style>
+<main><header><strong><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#007363"/><g stroke="white" stroke-width="2" fill="none"><circle cx="13" cy="17" r="8"/><circle cx="21" cy="17" r="8"/></g></svg>JoinGuard</strong><small>● Offline · Files stay here</small></header>
+<h1>Check before you merge</h1><p>See how matching rows will change your total. Your files stay untouched.</p>
+<div class="bar"><h2>Choose two CSV files</h2><button id="demo">Load example</button></div>
+<div class="pair"><article><h2><span class="tag">A</span>Original data</h2><label>First CSV<input type="file" accept=".csv,text/csv" id="fa"></label><small id="na"></small><label>Matching column<select id="ka" disabled></select></label><label>Amount column<select id="amt" disabled></select></label></article>
+<article><h2><span class="tag">B</span>Lookup data</h2><label>Second CSV<input type="file" accept=".csv,text/csv" id="fb"></label><small id="nb"></small><label>Matching column<select id="kb" disabled></select></label><label>Join type<select id="mode"><option value="left">Left — keep all A rows</option><option value="inner">Inner — keep matches only</option></select></label></article></div>
+<div class="bar"><div><label><input id="trim" type="checkbox" autocomplete="off"> Trim outer spaces in both keys</label><small>Case matters. Blank keys never match.</small></div><button class="primary" id="run">Preview merge</button></div>
+<p role="alert" id="msg"></p>
+<section hidden id="results" aria-live="polite"><div class="bar"><h2>Merge preview</h2><button id="save">Download report CSV</button></div><div class="stats" id="stats"></div><p id="warn"></p><p id="note"></p><h2>Keys to review</h2><p id="counts"></p><div id="list"><table><thead><tr><th>Key</th><th>A rows</th><th>B rows</th><th>Check</th></tr></thead><tbody id="rows"></tbody></table></div><small id="limit"></small></section>
+<footer><small>UTF-8 or Windows-1252 CSV with headers · Use amounts with up to two decimal places.</small></footer></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), sample=[
+`OrderID,ProductID,Amount
+O101,P01,500
+O102,P02,300
+O103,P03,200
+O104,P01,400`,
+`ProductID,Product
+P01,Notebook
+P01,Notebook Premium
+P02,Pen
+P04,Pencil`];
+function parse(s){
+ s=s.replace(/^\uFEFF/,'');let numbers=[],record=1,all=[],row=[],v='',quoted=false,end=false;
+ for(let i=0;i<=s.length;i++){
+ let c=s[i];
+ if(quoted){
+ if(c===undefined)throw Error('Unclosed quote.');
+ if(c==='"'){if(s[i+1]==='"'){v+='"';i++}else{quoted=false;end=true}}else v+=c;
+ }else if(c===','||c==='\n'||c==='\r'||c===undefined){
+ row.push(v);if(c!==','){
+ if(row.some(x=>x.trim()) || (all.length && row.length===1 && end && all[0].length===1)){all.push(row);numbers.push(record)}
+ row=[];record++}
+ v='';end=false;if(c==='\r'&&s[i+1]==='\n')i++;
+ }else if(end)throw Error('Unexpected text after a quote.');
+ else if(c==='"'){if(v)throw Error('Unexpected quote.');quoted=true}
+ else v+=c;
+ }
+ if(!all.length)throw Error('Empty file. Choose a CSV with headers and data.');
+ numbers.shift();let h=all.shift().map(x=>x.trim());
+ if(h.length===1&&/[;\t|]/.test(h[0]))throw Error('This file seems to use '+(h[0].includes(';')?'semicolons':h[0].includes('\t')?'tabs':'| signs')+' between columns. Save it as a comma-separated CSV and try again.');
+ if(h.some(x=>!x)||new Set(h).size!==h.length)throw Error('Use unique, nonblank headers.');
+ if(!all.length)throw Error('No data rows.');
+ all.forEach((r,i)=>{if(r.length!==h.length)throw Error('Wrong number of fields in record '+numbers[i]+'. Quote amounts that contain commas.')});
+ return {h,r:all,numbers}
+}
+function cents(x,i){
+ if(!x.trim())return 0n;
+ let m=/^([+-]?)\s*(?:(?:₹|\$|Rs\.?)\s*)?(\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.(\d{1,2}))?$/i.exec(x.trim());
+ if(!m)throw Error('Ambiguous or invalid amount in A, row '+(i+2)+'. Try 1250.50 or "1,00,000".');
+ return (m[1]==='-'?-1n:1n)*BigInt(m[2].replaceAll(',','')+(m[3]||'').padEnd(2,'0'))
+}
+function money(n,pretty=true){let a=n<0n?-n:n;return (n<0n?'-':'')+(pretty?(a/100n).toLocaleString('en-US'):String(a/100n))+(a%100n?'.'+String(a%100n).padStart(2,'0'):'')}
+function check(A,B,ka,kb,amt,mode){
+ let map=new Map(),issues=[],original=0n,total=0n,size=0,blank=[[],[]],dup=[0,0],missing=[0,0];
+ for(let side of [0,1]) (side?B:A).r.forEach((r,i)=>{
+ let key=r[side?kb:ka],value=side?0n:cents(r[amt],A.numbers[i]-2);original+=value;
+ if(!key.trim()){blank[side].push((side?B:A).numbers[i]);if(!side&&mode==='left'){total+=value;size++}return}
+ if(!map.has(key))map.set(key,[0,0,0n]);let t=map.get(key);t[side]++;t[2]+=value;
+ });
+ for(let [key,[a,b,v]] of map){
+ let factor=b||(mode==='left'?1:0);size+=a*factor;total+=v*BigInt(factor);
+ let flags=[];for(let j of [0,1]){let n=j?b:a,name=j?'B':'A';
+ if(n>1){dup[j]++;flags.push('Duplicate in '+name)}
+ if(!n){missing[1-j]++;flags.push('Missing from '+name)}}
+ if(flags.length)issues.push([key,a,b,flags.join(' · ')])
+ }
+ blank.forEach((rs,j)=>rs.forEach(i=>issues.push(['',1-j,j,'Blank in '+(j?'B':'A')+', record '+i])));
+ return {original,total,size,diff:total-original,issues,dup,missing,blank:blank.map(x=>x.length)}
+}
+function decode(bytes){
+ let text,legacy=false;
+ try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
+ catch{
+ legacy=true;
+ try{text=new TextDecoder('windows-1252',{fatal:true}).decode(bytes)}catch{text=null}
+ }
+ if(text===null||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text))
+ throw Error('Cannot read this as UTF-8 or Windows-1252 CSV. Export it as CSV UTF-8 and try again.');
+ return {text,legacy}
+}
+function analyze(A,B,ka,kb,amt,mode,trim){
+ const seen=new Map(),examples=[];
+ for(const [d,k] of [[A,ka],[B,kb]])for(const r of d.r){
+ const raw=r[k],fold=raw.replace(/\s+/g,'').toLowerCase();
+ if(!fold)continue;
+ if(!seen.has(fold))seen.set(fold,raw);
+ else if(seen.get(fold)!==raw&&examples.length<5){
+ const pair=JSON.stringify(seen.get(fold))+' vs '+JSON.stringify(raw);
+ if(!examples.includes(pair))examples.push(pair)
+ }}
+ function prepared(d,k){return trim?{...d,r:d.r.map(r=>{let copy=r.slice();copy[k]=copy[k].trim();return copy})}:d}
+ const t=check(prepared(A,ka),prepared(B,kb),ka,kb,amt,mode);
+ t.absent=A.r.filter(r=>!r[amt].trim()).length;
+ t.warning=examples.length?'Similar source keys differ in spaces or case. '+(trim?'Outer spaces trimmed.':'Exact matching is on.')+' Case and internal spaces still matter.\n'+examples.join('\n'):'';
+ return t
+}
+function report(t){
+ return t.map(row=>row.map(x=>{
+ let s=String(x);if(typeof x==='string'&&/^[\s\u0000-\u001f]*[=+@\-]/u.test(s))s="'"+s;
+ return '"'+s.replaceAll('"','""')+'"'
+ }).join(',')).join('\r\n')
+}
+let data={},version={a:0,b:0},csv='';
+function reset(){ $('results').hidden=true;$('msg').textContent='';csv=''}
+function setFile(k,s,name){
+ let selects=k==='a'?['ka','amt']:['kb'];data[k]=null;$('n'+k).textContent='';
+ for(let id of selects){$(id).replaceChildren();$(id).disabled=true}
+ if(s===null)return;
+ let d=parse(s);data[k]=d;$('n'+k).textContent=name+' · '+d.r.length+' rows';
+ for(let id of selects){let el=$(id);d.h.forEach((x,i)=>el.add(new Option(x,i)));el.disabled=false;
+ if(id==='amt'){let i=d.h.findIndex(x=>/^(amount|total|price)$/i.test(x));el.selectedIndex=i<0?d.h.length-1:i}}
+ if(data.a&&data.b){let other=k==='a'?'b':'a',i=d.h.indexOf(data[other].h[$('k'+other).value]);if(i>=0)$('k'+k).selectedIndex=i;else{let common=d.h.find(x=>data[other].h.includes(x));if(common){$('k'+k).selectedIndex=d.h.indexOf(common);$('k'+other).selectedIndex=data[other].h.indexOf(common)}}}
+}
+$('trim').checked=false;$('trim').onchange=reset;
+for(let k of ['a','b'])$('f'+k).onclick=e=>{e.target.value='';version[k]++;reset();setFile(k,null)};
+for(let k of ['a','b'])$('f'+k).onchange=async e=>{
+ let rev=++version[k],f=e.target.files[0];reset();setFile(k,null);if(!f)return;
+ try{let {text,legacy}=decode(await f.arrayBuffer());if(rev===version[k]){reset();try{setFile(k,text,f.name)}finally{if(legacy)$('n'+k).textContent+=' · UTF-8 failed. Used Windows-1252. Check the text.'}}}
+ catch(err){if(rev===version[k])$('msg').textContent=k.toUpperCase()+' — '+err.message}
+};
+document.querySelectorAll('select').forEach(el=>el.onchange=reset);
+function preview(){
+ reset();try{
+ if(!data.a||!data.b)throw Error('Choose two valid CSV files or load the example.');
+ let mode=$('mode').value,trim=$('trim').checked,t=analyze(data.a,data.b,$('ka').value,$('kb').value,$('amt').value,mode,trim);
+ let metrics=[['Joined rows',t.size.toLocaleString('en-US')],['Original total',money(t.original)],['Joined total',money(t.total)],['Change',(t.diff>0n?'+':'')+money(t.diff)]];
+ $('stats').replaceChildren();for(let [name,value] of metrics){let d=document.createElement('div'),b=document.createElement('b');b.textContent=value;d.append(name,b);$('stats').append(d)}
+ $('note').textContent=data.a.r.length+' original rows. '+(mode==='left'?'Each unmatched A row stays once.':'Unmatched A rows are dropped.')+' Each matching B row repeats the A amount.';
+ $('warn').textContent=t.warning; $('note').textContent+=' Missing amounts in A: '+t.absent+'. Missing values are excluded from totals.';
+ $('counts').textContent='A / B — Duplicate keys '+t.dup.join(' / ')+', unmatched keys '+t.missing.join(' / ')+', blank rows '+t.blank.join(' / ')+'.';
+ $('rows').replaceChildren();for(let row of t.issues.slice(0,200)){let tr=$('rows').insertRow();row.forEach((v,i)=>tr.insertCell().textContent=i===0&&!v?'(blank)':v)}
+ $('limit').textContent=t.issues.length>200?'Showing 200 entries. Download the report for all entries.':t.issues.length?'Record 1 is the header.':'No key issues found.';
+ csv=report([['Metric','Value','',''],['Join',mode,'',''],['Trim outer spaces',trim?'Yes':'No','',''],['Missing amounts in A',t.absent,'',''],['Key warning',t.warning,'',''],['Original rows',data.a.r.length,'',''],['Joined rows',t.size,'',''],['Original total',new String(money(t.original,false)),'',''],['Joined total',new String(money(t.total,false)),'',''],['Change',new String(money(t.diff,false)),'',''],['Key','A rows','B rows','Check'],...t.issues]);
+ $('results').hidden=false;$('results').scrollIntoView({block:'nearest'})
+ }catch(e){$('msg').textContent=e.message}
+}
+$('run').onclick=preview;
+$('demo').onclick=()=>{$('trim').checked=false;for(let k of ['a','b']){version[k]++;$('f'+k).value='';setFile(k,null)}setFile('a',sample[0],'orders.csv');setFile('b',sample[1],'products.csv');$('ka').value='1';$('kb').value='0';$('mode').value='left';preview()};
+$('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));a.download='joinguard-report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)};
+</script></html>
